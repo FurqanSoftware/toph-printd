@@ -4,13 +4,88 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestPrintErrorCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "no default printer", err: printDispatchError{errNoDefaultPrinter}, want: "no_default_printer"},
+		{name: "lpr not on PATH", err: printDispatchError{&exec.Error{Name: "lpr", Err: exec.ErrNotFound}}, want: "helper_missing"},
+		{name: "helper file missing", err: printDispatchError{&fs.PathError{Op: "fork/exec", Path: `.\SumatraPDF.exe`, Err: fs.ErrNotExist}}, want: "helper_missing"},
+		{name: "helper failed", err: printDispatchError{fmt.Errorf("exit status 1: printer jammed")}, want: "dispatch"},
+		{name: "PDF build", err: pdfBuildError{errors.New("font missing")}, want: "pdf_build"},
+		{name: "temp file missing", err: pdfBuildError{&fs.PathError{Op: "open", Path: "/tmp/printd.pdf", Err: fs.ErrNotExist}}, want: "pdf_build"},
+		{name: "other", err: errors.New("something else"), want: "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, printErrorCode(tc.err))
+		})
+	}
+}
+
+func TestMarkPrintFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		body         string
+		wantStatus   string
+		retryable    bool
+		invalidToken bool
+		notClaimed   bool
+	}{
+		{name: "queued again", status: http.StatusOK, body: `{"status":"Queued"}`, wantStatus: "Queued"},
+		{name: "failed", status: http.StatusOK, body: `{"status":"Failed"}`, wantStatus: "Failed"},
+		{name: "unreadable answer", status: http.StatusOK, body: `<html>`, wantStatus: ""},
+		{name: "forbidden", status: http.StatusForbidden, invalidToken: true},
+		{name: "not claimed", status: http.StatusConflict, notClaimed: true},
+		{name: "server error", status: http.StatusInternalServerError, retryable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "POST", r.Method)
+				assert.Equal(t, "/api/printd/prints/6502f46b17592a5a9e870928/mark_failed", r.URL.Path)
+				assert.Equal(t, printdID, r.Header.Get("Printd-ID"))
+				var body struct {
+					Code string `json:"code"`
+				}
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				assert.Equal(t, "dispatch", body.Code)
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+
+			cfg := Config{}
+			cfg.initDefaults()
+			cfg.Toph.BaseURL = srv.URL
+			cfg.Toph.Token = "keyboardcat"
+			cfg.Toph.ContestID = "6502f105025832238e865526"
+
+			status, err := markPrintFailed(context.Background(), cfg, Print{ID: "6502f46b17592a5a9e870928"}, "dispatch")
+			assert.Equal(t, tc.wantStatus, status)
+			if tc.status == http.StatusOK {
+				assert.NoError(t, err)
+				return
+			}
+			assert.Error(t, err)
+			assert.Equal(t, tc.retryable, errors.As(err, &retryableError{}), "retryable")
+			assert.Equal(t, tc.invalidToken, errors.Is(err, errInvalidToken), "invalid token")
+			assert.Equal(t, tc.notClaimed, errors.As(err, &printNotClaimedError{}), "not claimed")
+		})
+	}
+}
 
 func TestGetNextPrintForbidden(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

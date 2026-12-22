@@ -85,7 +85,7 @@ func runPrintJob(ctx context.Context, cfg Config, pr Print) (PDF, error) {
 	} else {
 		f, err := os.CreateTemp("", "printd-*.pdf")
 		if err != nil {
-			return PDF{}, err
+			return PDF{}, pdfBuildError{err}
 		}
 		name = f.Name()
 		f.Close()
@@ -96,7 +96,7 @@ func runPrintJob(ctx context.Context, cfg Config, pr Print) (PDF, error) {
 		cfg: cfg,
 	}.Build(name, pr)
 	if err != nil {
-		return PDF{}, err
+		return PDF{}, pdfBuildError{err}
 	}
 
 	if !cfg.Debug.DontPrint && pdf.PageCount > 0 {
@@ -141,5 +141,40 @@ func markPrintDone(ctx context.Context, cfg Config, pr Print, pdf PDF) error {
 		return printNotClaimedError{}
 	default:
 		return retryableError{tophError{fmt.Sprintf("Unexpected response from Toph: %s", resp.Status), nil}}
+	}
+}
+
+// markPrintFailed tells Toph that pr could not be printed, with error code. It returns the print's new status on Toph: "Queued" when Toph will try it again, "Failed", or "" when Toph accepted the report but its answer couldn't be read.
+func markPrintFailed(ctx context.Context, cfg Config, pr Print, code string) (string, error) {
+	body, err := json.Marshal(struct {
+		Code string `json:"code"`
+	}{code})
+	if err != nil {
+		return "", err
+	}
+	req, err := newTophRequest(ctx, cfg, "POST", "/api/printd/prints/"+pr.ID+"/mark_failed", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", retryableError{tophError{"Could not reach Toph", err}}
+	}
+	defer resp.Body.Close()
+
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		var res struct {
+			Status string `json:"status"`
+		}
+		// Toph has recorded the failure, so an unreadable answer isn't retried.
+		_ = json.NewDecoder(resp.Body).Decode(&res)
+		return res.Status, nil
+	case resp.StatusCode == http.StatusForbidden:
+		return "", tophError{"Could not mark print as failed", errInvalidToken}
+	case resp.StatusCode == http.StatusConflict:
+		return "", printNotClaimedError{}
+	default:
+		return "", retryableError{tophError{fmt.Sprintf("Unexpected response from Toph: %s", resp.Status), nil}}
 	}
 }

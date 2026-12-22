@@ -20,6 +20,9 @@ type Daemon struct {
 	claimBudget time.Duration
 	retryDelay  time.Duration
 
+	// printJob overrides runPrintJob when set.
+	printJob func(ctx context.Context, cfg Config, pr Print) (PDF, error)
+
 	consecErrors int
 }
 
@@ -84,8 +87,14 @@ func (d *Daemon) iter(ctx context.Context) (stop bool, delay time.Duration) {
 	if pr.PageLimit != -1 {
 		d.pog.Infof("∟ Limit: %d", pr.PageLimit)
 	}
-	pdf, err := runPrintJob(ctx, d.cfg, pr)
-	catch(err)
+	printJob := d.printJob
+	if printJob == nil {
+		printJob = runPrintJob
+	}
+	pdf, err := printJob(ctx, d.cfg, pr)
+	if err != nil {
+		return d.fail(ctx, pr, err, claimedAt)
+	}
 	err = d.markDone(ctx, pr, pdf, claimedAt)
 	switch {
 	case errors.Is(err, errExiting):
@@ -119,6 +128,42 @@ func (d *Daemon) iter(ctx context.Context) (stop bool, delay time.Duration) {
 	d.pog.Info("∟ Done")
 
 	return false, d.cfg.Printd.DelayAfter
+}
+
+// fail reports to Toph that pr, claimed at claimedAt, could not be printed because of printErr, and returns how long to wait before the next print. Toph decides whether to try it again. The wait grows with consecutive errors, so a broken printer doesn't use up a print's tries within seconds.
+func (d *Daemon) fail(ctx context.Context, pr Print, printErr error, claimedAt time.Time) (stop bool, delay time.Duration) {
+	code := printErrorCode(printErr)
+	d.pog.Errorf("∟ Could not print: %s", printErr)
+
+	var status string
+	err := retryWithin(d.claimRetryPolicy(claimedAt, "report the failed print"), func() error {
+		var err error
+		status, err = markPrintFailed(ctx, d.cfg, pr, code)
+		return err
+	})
+	var terr tophError
+	switch {
+	case errors.Is(err, errExiting):
+		return true, 0
+	case errors.As(err, &printNotClaimedError{}):
+		d.pog.Warn("∟ Toph no longer had this print claimed by this server")
+	case errors.Is(err, errRetryExpired):
+		d.pog.SetStatus(statusOffline)
+		d.pog.Warn("∟ Could not tell Toph this print failed, so Toph will try it again when its lease runs out")
+	case errors.As(err, &terr) && !errors.As(err, &retryableError{}):
+		d.pog.SetStatus(statusOffline)
+		d.pog.Error(err)
+		d.abortCh <- err
+		return true, 0
+	case err != nil:
+		catch(err)
+	case status == "Failed":
+		d.pog.Warn("∟ Toph marked it as failed")
+	case status == "Queued":
+		d.pog.Info("∟ Toph will try it again")
+	}
+	d.consecErrors++
+	return false, d.errorDelay()
 }
 
 // markDone tells Toph that pr, claimed at claimedAt, has been printed, retrying as claimRetryPolicy says.
