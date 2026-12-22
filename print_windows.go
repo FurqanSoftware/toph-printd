@@ -43,7 +43,7 @@ var printHelperExe = map[PrintHelper]string{
 	PrintHelperSumatraPDF:   `.\SumatraPDF.exe`,
 }
 
-func resolvePrintHelper(cfg *Config) {
+func resolvePrintHelper(cfg *Config) error {
 	if cfg.Windows.PrintHelper == PrintHelperAuto {
 		for _, h := range []PrintHelper{PrintHelperPDFtoPrinter, PrintHelperSumatraPDF} {
 			if _, err := exec.LookPath(printHelperExe[h]); err == nil {
@@ -51,23 +51,25 @@ func resolvePrintHelper(cfg *Config) {
 				goto PinPath
 			}
 		}
-		pog.Fatal("Missing dependency: could not find PDFtoPrinter.exe or SumatraPDF.exe")
-		return
+		return startupError{"helper_missing", "Missing dependency: could not find PDFtoPrinter.exe or SumatraPDF.exe"}
 	}
 
 PinPath:
 	exe, ok := printHelperExe[cfg.Windows.PrintHelper]
 	if !ok {
-		pog.Fatal("Invalid print helper: " + string(cfg.Windows.PrintHelper))
+		return startupError{"helper_invalid", "Invalid print helper: " + string(cfg.Windows.PrintHelper)}
 	}
 	p, err := exec.LookPath(exe)
 	if err != nil {
-		pog.Fatal("Missing dependency: could not find " + exe)
+		return startupError{"helper_missing", "Missing dependency: could not find " + exe}
 	}
 	cfg.Windows.PrintHelperPath, _ = filepath.Abs(p)
+	return nil
 }
 
-func checkDependencies(cfg Config) {}
+func checkDependencies(cfg Config) error {
+	return nil
+}
 
 var printHelperNames = map[PrintHelper]string{
 	PrintHelperPDFtoPrinter: "PDFtoPrinter",

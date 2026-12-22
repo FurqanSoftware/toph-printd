@@ -81,17 +81,6 @@ func main() {
 		color.NoColor = !cfg.Printd.LogColor
 	}
 
-	resolvePrintHelper(&cfg)
-	checkDependencies(cfg)
-	err = checkPrinter(cfg)
-	if errors.Is(err, errPrinterNotExist) {
-		if cfg.Printer.Name != "" {
-			pog.Fatalf("Printer %s does not exist", cfg.Printer.Name)
-		} else {
-			pog.Fatal("No printer exists")
-		}
-	}
-
 	http.DefaultClient.Timeout = cfg.Toph.Timeout
 
 	wg := sync.WaitGroup{}
@@ -108,6 +97,13 @@ func main() {
 	catch(err)
 
 	pog.Infof("∟ Contest: %s", ellipsize(params.ContestTitle, 35, "..."))
+
+	// The printer is checked once Toph is reachable, so a failure can be reported to it.
+	err = startupChecks(&cfg)
+	if err != nil {
+		reportStartupError(ctx, cfg, err, defaultRetryDelay)
+		pog.Fatal(err)
+	}
 
 	if params.ContestLocked {
 		pog.Info("Contest is locked")

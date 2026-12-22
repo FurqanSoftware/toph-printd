@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-
-	"github.com/FurqanSoftware/pog"
 )
 
 func printPDF(cfg Config, name string) error {
@@ -31,14 +29,17 @@ func printPDF(cfg Config, name string) error {
 	return nil
 }
 
-func checkDependencies(cfg Config) {
+func checkDependencies(cfg Config) error {
 	_, err := exec.LookPath("lpr")
 	if err != nil {
-		pog.Fatal("Missing dependency: could not find lpr")
+		return startupError{"helper_missing", "Missing dependency: could not find lpr"}
 	}
+	return nil
 }
 
-func resolvePrintHelper(cfg *Config) {}
+func resolvePrintHelper(cfg *Config) error {
+	return nil
+}
 
 func logPlatformConfigSummary(cfg Config) {}
 
