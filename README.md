@@ -83,6 +83,7 @@ delayAfter = "500ms"     # Forces a delay after each print.
 delayError = "5s"        # Forces a delay after an error.
 logColor = true          # Colors certain parts of the logs.
 throbber = true          # Shows an activity throbber below logs.
+telemetry = true         # Sends settings, counts and timings to Toph. See "What Printd sends to Toph".
 
 [printer]
 name = ""       # Name of the printer. Leave empty to use the system default.
@@ -101,6 +102,26 @@ roomPrefix = "" # Select rooms by prefix, ignored if rooms is not empty. Example
 [windows]
 printHelper = "auto" # Print helper to use. Use one of "auto", "pdf-to-printer", or "sumatra-pdf".
 ```
+
+## What Printd sends to Toph
+
+Apart from asking GitHub for the latest release when it starts, Printd only talks to the Toph contest set in its configuration. Every request to Toph carries:
+
+- the Printd token from the configuration,
+- a Printd ID, a random ID that changes each time Printd starts,
+- the Printd version and the operating system and architecture, such as `printd/0.12.0 (windows; amd64)`.
+
+To print, Printd fetches the next print, for the rooms in `[scope]` if any are set, and reports back how many pages it printed. If it can't print one, it reports a short error code instead (`pdf_build`, `dispatch`, `no_default_printer` or `helper_missing`), so Toph can try the print again or mark it as failed. While running, Printd sends a pulse every 5 seconds so Toph can show that it is connected.
+
+With `telemetry = true`, the default, Printd also sends:
+
+- with each pulse: the page size, whether rooms are selected by a list or a prefix, the print helper on Windows, and running counts of failed requests to Toph and retried print reports;
+- with each print: how long making the PDF and handing it to the printer took, in milliseconds;
+- if Printd can't start because of the printer or the print helper: a short error code (`printer_not_found`, `no_printer`, `helper_missing` or `helper_invalid`).
+
+Printd never sends the content or headers of prints, printer names, file paths, or output from `lpr` or the print helper.
+
+Set `telemetry = false` under `[printd]` to stop sending these extras. Printing works the same either way.
 
 ## Frequently Asked Questions
 
