@@ -9,14 +9,24 @@
   ],
   "packageRules": [
     {
-      "description": "Keep the go directive and CI Go versions moving together",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "Go modules"
+    },
+    {
+      "description": "Keep the go directive, setup-go and the CI image moving together",
       "matchDatasources": ["golang-version"],
       "rangeStrategy": "bump",
       "groupName": "Go"
     },
     {
-      "matchPackageNames": ["golang.org/x/**"],
-      "groupName": "golang.org/x"
+      "matchDepNames": ["registry.furqansoftware.net/cardboard/golang"],
+      "groupName": "Go"
     }
   ],
   "customManagers": [
