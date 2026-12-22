@@ -222,7 +222,95 @@ func TestDaemonDoneForbidden(t *testing.T) {
 	assert.ErrorIs(t, aborterr, errInvalidToken)
 }
 
-func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []string, aborterr error) {
+// quickMarkDone shortens the daemon's mark_done retries and error delay for tests.
+func quickMarkDone(budget time.Duration) func(*Daemon) {
+	return func(d *Daemon) {
+		d.claimBudget = budget
+		d.retryDelay = 5 * time.Millisecond
+		d.cfg.Printd.DelayError = 10 * time.Millisecond
+	}
+}
+
+func TestDaemonDoneRetried(t *testing.T) {
+	doneids, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a73",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			doneFailures: 4,
+		},
+		{
+			contestLocked: true,
+		},
+	}), quickMarkDone(time.Minute))
+
+	assert.ErrorIs(t, aborterr, noNextPrintError{contestLocked: true})
+	assert.Equal(t, []string{
+		"6503554aad610a1d499e9a73",
+		"6503554aad610a1d499e9a73",
+		"6503554aad610a1d499e9a73",
+		"6503554aad610a1d499e9a73",
+		"6503554aad610a1d499e9a73",
+	}, doneids, "mark_done is retried past the old limit of 3 tries until it succeeds")
+}
+
+func TestDaemonDoneExpired(t *testing.T) {
+	start := time.Now()
+	doneids, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a74",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			doneFailures: -1,
+		},
+		{
+			print: &Print{
+				ID:        "65035545d32aebbef6dffa00",
+				Header:    "Test Print 2",
+				Content:   "The quick brown fox...",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+		},
+		{
+			contestLocked: true,
+		},
+	}), quickMarkDone(200*time.Millisecond))
+
+	assert.ErrorIs(t, aborterr, noNextPrintError{contestLocked: true}, "giving up on one print doesn't stop the daemon")
+	assert.Contains(t, doneids, "65035545d32aebbef6dffa00", "the next print is printed after giving up")
+	assert.Greater(t, len(doneids), 3, "mark_done is retried until the budget runs out")
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestDaemonDoneExitInterruptsRetry(t *testing.T) {
+	start := time.Now()
+	_, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a75",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			doneFailures: -1,
+		},
+	}))
+
+	assert.NoError(t, aborterr)
+	assert.Less(t, time.Since(start), 5*time.Second, "exiting doesn't wait out the 4-minute mark_done budget")
+}
+
+func testDaemon(t *testing.T, token, contestid string, queue *Queue, opts ...func(*Daemon)) (doneids []string, aborterr error) {
 	pog.InitDefault()
 
 	for _, fr := range queue.frames {
@@ -248,9 +336,11 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []
 	})
 
 	donestatus := map[string]int{}
+	donefailures := map[string]int{}
 	for _, fr := range queue.frames {
-		if fr.print != nil && fr.doneStatus != 0 {
+		if fr.print != nil {
 			donestatus[fr.print.ID] = fr.doneStatus
+			donefailures[fr.print.ID] = fr.doneFailures
 		}
 	}
 
@@ -259,9 +349,16 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []
 		Path("/api/printd/prints/{printID}/mark_done").
 		HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assertTokenInRequest(t, r, token)
-			vars := mux.Vars(r)
-			doneids = append(doneids, vars["printID"])
-			if status := donestatus[vars["printID"]]; status != 0 {
+			id := mux.Vars(r)["printID"]
+			doneids = append(doneids, id)
+			if n := donefailures[id]; n != 0 {
+				if n > 0 {
+					donefailures[id]--
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if status := donestatus[id]; status != 0 {
 				w.WriteHeader(status)
 			}
 		})
@@ -287,6 +384,9 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []
 			abortCh:       abortch,
 			pog:           pog.NewPogger(io.Discard, "", 0),
 			delayNotFound: 125 * time.Millisecond,
+		}
+		for _, opt := range opts {
+			opt(&d)
 		}
 		d.Loop(ctx)
 	}()
@@ -320,6 +420,7 @@ type Frame struct {
 	print         *Print
 	contestLocked bool
 	doneStatus    int // Status mark_done answers for print, 200 when zero.
+	doneFailures  int // Times mark_done answers 500 before doneStatus, -1 for always.
 }
 
 func NewQueue(frames []Frame) *Queue {

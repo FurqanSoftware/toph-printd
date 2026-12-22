@@ -6,7 +6,6 @@ require (
 	github.com/BurntSushi/toml v1.2.1
 	github.com/FurqanSoftware/pog v0.0.0-20230930132831-9fd924abc603
 	github.com/alexbrainman/printer v0.0.0-20200912035444-f40f26f0bdeb
-	github.com/avast/retry-go v3.0.0+incompatible
 	github.com/fatih/color v1.14.1
 	github.com/google/go-github/v53 v53.2.0
 	github.com/gorilla/mux v1.8.0

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/FurqanSoftware/pog"
-	"github.com/avast/retry-go"
 )
 
 type Daemon struct {
@@ -17,10 +16,24 @@ type Daemon struct {
 	pog           *pog.Pogger
 	delayNotFound time.Duration
 
+	// claimBudget and retryDelay override defaultClaimBudget and defaultRetryDelay when set.
+	claimBudget time.Duration
+	retryDelay  time.Duration
+
 	consecErrors int
 }
 
 const maxErrorDelay = 1 * time.Minute
+
+const (
+	// defaultClaimBudget is how long after claiming a print Printd keeps retrying reports about it to Toph. It stays under Toph's 5-minute print lease, after which Toph hands the print out again.
+	defaultClaimBudget = 4 * time.Minute
+
+	// defaultRetryDelay is the wait before the first retry of a report to Toph. It doubles after each retry, up to maxRetryDelay.
+	defaultRetryDelay = 1 * time.Second
+
+	maxRetryDelay = 30 * time.Second
+)
 
 func (d *Daemon) Loop(ctx context.Context) {
 L:
@@ -40,6 +53,7 @@ L:
 
 func (d *Daemon) iter(ctx context.Context) (stop bool, delay time.Duration) {
 	pr, err := getNextPrint(ctx, d.cfg)
+	claimedAt := time.Now()
 	var terr tophError
 	if errors.As(err, &terr) {
 		d.pog.SetStatus(statusOffline)
@@ -72,20 +86,20 @@ func (d *Daemon) iter(ctx context.Context) (stop bool, delay time.Duration) {
 	}
 	pdf, err := runPrintJob(ctx, d.cfg, pr)
 	catch(err)
-	err = retry.Do(func() error {
-		return markPrintDone(ctx, d.cfg, pr, pdf)
-	},
-		retry.RetryIf(func(err error) bool { return errors.As(err, &retryableError{}) }),
-		retry.Attempts(3),
-		retry.Delay(500*time.Millisecond),
-		retry.LastErrorOnly(true),
-	)
-	if errors.As(err, &printNotClaimedError{}) {
+	err = d.markDone(ctx, pr, pdf, claimedAt)
+	switch {
+	case errors.Is(err, errExiting):
+		return true, 0
+	case errors.As(err, &printNotClaimedError{}):
 		d.pog.Warn("∟ Toph no longer had this print claimed by this server, so it may be printed again")
 		d.consecErrors = 0
 		return false, d.cfg.Printd.DelayAfter
-	}
-	if errors.As(err, &terr) {
+	case errors.Is(err, errRetryExpired):
+		d.pog.SetStatus(statusOffline)
+		d.pog.Warn("∟ Could not tell Toph this print is done, so it may be printed again")
+		d.consecErrors++
+		return false, d.errorDelay()
+	case errors.As(err, &terr):
 		d.pog.SetStatus(statusOffline)
 		d.pog.Error(err)
 		if !errors.As(err, &retryableError{}) {
@@ -105,6 +119,36 @@ func (d *Daemon) iter(ctx context.Context) (stop bool, delay time.Duration) {
 	d.pog.Info("∟ Done")
 
 	return false, d.cfg.Printd.DelayAfter
+}
+
+// markDone tells Toph that pr, claimed at claimedAt, has been printed, retrying as claimRetryPolicy says.
+func (d *Daemon) markDone(ctx context.Context, pr Print, pdf PDF, claimedAt time.Time) error {
+	return retryWithin(d.claimRetryPolicy(claimedAt, "mark print as done"), func() error {
+		return markPrintDone(ctx, d.cfg, pr, pdf)
+	})
+}
+
+// claimRetryPolicy returns how a report to Toph about a print claimed at claimedAt is retried: with backoff while Toph can't be reached or answers unexpectedly, until the claim budget runs out, showing Offline and logging that Printd couldn't do what.
+func (d *Daemon) claimRetryPolicy(claimedAt time.Time, what string) retryPolicy {
+	budget := d.claimBudget
+	if budget == 0 {
+		budget = defaultClaimBudget
+	}
+	delay := d.retryDelay
+	if delay == 0 {
+		delay = defaultRetryDelay
+	}
+	return retryPolicy{
+		Deadline:  claimedAt.Add(budget),
+		Delay:     delay,
+		MaxDelay:  maxRetryDelay,
+		Retryable: func(err error) bool { return errors.As(err, &retryableError{}) },
+		OnRetry: func(err error) {
+			d.pog.SetStatus(statusOffline)
+			d.pog.Errorf("∟ Could not %s, retrying: %s", what, err)
+		},
+		ExitCh: d.exitCh,
+	}
 }
 
 func (d *Daemon) errorDelay() time.Duration {
