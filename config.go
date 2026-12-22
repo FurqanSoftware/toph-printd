@@ -44,6 +44,7 @@ type ConfigPrintd struct {
 	DelayError       time.Duration
 	LogColor         bool
 	Throbber         bool
+	Telemetry        bool // Sends settings, counters and timings to Toph. The token, Printd-ID and User-Agent are always sent.
 }
 
 func (c *ConfigPrintd) initDefaults() {
@@ -61,6 +62,7 @@ func (c *ConfigPrintd) initDefaults() {
 	c.DelayError = 5 * time.Second
 	c.LogColor = true
 	c.Throbber = true
+	c.Telemetry = true
 }
 
 type PrintHelper string

@@ -21,7 +21,7 @@ func fetchParameters(ctx context.Context, cfg Config) (params Parameters, err er
 	if err != nil {
 		return Parameters{}, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := doTophRequest(req)
 	if err != nil {
 		return Parameters{}, retryableError{tophError{"Could not reach Toph", err}}
 	}

@@ -166,9 +166,15 @@ func (d *Daemon) fail(ctx context.Context, pr Print, printErr error, claimedAt t
 	return false, d.errorDelay()
 }
 
-// markDone tells Toph that pr, claimed at claimedAt, has been printed, retrying as claimRetryPolicy says.
+// markDone tells Toph that pr, claimed at claimedAt, has been printed, retrying as claimRetryPolicy says and counting retries in counters.doneRetries.
 func (d *Daemon) markDone(ctx context.Context, pr Print, pdf PDF, claimedAt time.Time) error {
-	return retryWithin(d.claimRetryPolicy(claimedAt, "mark print as done"), func() error {
+	p := d.claimRetryPolicy(claimedAt, "mark print as done")
+	onRetry := p.OnRetry
+	p.OnRetry = func(err error) {
+		counters.doneRetries.Add(1)
+		onRetry(err)
+	}
+	return retryWithin(p, func() error {
 		return markPrintDone(ctx, d.cfg, pr, pdf)
 	})
 }

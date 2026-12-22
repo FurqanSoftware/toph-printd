@@ -44,7 +44,7 @@ func getNextPrint(ctx context.Context, cfg Config) (pr Print, err error) {
 	if err != nil {
 		return Print{}, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := doTophRequest(req)
 	if err != nil {
 		return Print{}, retryableError{tophError{"Could not reach Toph", err}}
 	}
@@ -126,7 +126,7 @@ func markPrintDone(ctx context.Context, cfg Config, pr Print, pdf PDF) error {
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := doTophRequest(req)
 	if err != nil {
 		return retryableError{tophError{"Could not reach Toph", err}}
 	}
@@ -156,7 +156,7 @@ func markPrintFailed(ctx context.Context, cfg Config, pr Print, code string) (st
 	if err != nil {
 		return "", err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := doTophRequest(req)
 	if err != nil {
 		return "", retryableError{tophError{"Could not reach Toph", err}}
 	}

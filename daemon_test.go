@@ -278,6 +278,13 @@ func quickMarkDone(budget time.Duration) func(*Daemon) {
 }
 
 func TestDaemonDoneRetried(t *testing.T) {
+	counters.doneRetries.Store(0)
+	counters.tophErrors.Store(0)
+	t.Cleanup(func() {
+		counters.doneRetries.Store(0)
+		counters.tophErrors.Store(0)
+	})
+
 	doneids, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
 		{
 			print: &Print{
@@ -302,6 +309,8 @@ func TestDaemonDoneRetried(t *testing.T) {
 		"6503554aad610a1d499e9a73",
 		"6503554aad610a1d499e9a73",
 	}, doneids, "mark_done is retried past the old limit of 3 tries until it succeeds")
+	assert.EqualValues(t, 4, counters.doneRetries.Load(), "each retry is counted")
+	assert.EqualValues(t, 4, counters.tophErrors.Load(), "each 500 is counted as a Toph error")
 }
 
 func TestDaemonDoneExpired(t *testing.T) {
