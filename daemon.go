@@ -80,6 +80,11 @@ func (d *Daemon) iter(ctx context.Context) (stop bool, delay time.Duration) {
 		retry.Delay(500*time.Millisecond),
 		retry.LastErrorOnly(true),
 	)
+	if errors.As(err, &printNotClaimedError{}) {
+		d.pog.Warn("∟ Toph no longer had this print claimed by this server, so it may be printed again")
+		d.consecErrors = 0
+		return false, d.cfg.Printd.DelayAfter
+	}
 	if errors.As(err, &terr) {
 		d.pog.SetStatus(statusOffline)
 		d.pog.Error(err)

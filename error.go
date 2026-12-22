@@ -37,6 +37,13 @@ func (e noNextPrintError) Error() string {
 	return "no next print available"
 }
 
+// printNotClaimedError is returned when Toph refuses to mark a print done because this run no longer holds it, such as after its lease expired and another print server took it.
+type printNotClaimedError struct{}
+
+func (e printNotClaimedError) Error() string {
+	return "print is no longer claimed by this print server"
+}
+
 type printDispatchError struct {
 	error
 }

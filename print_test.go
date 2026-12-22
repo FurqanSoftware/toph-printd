@@ -198,6 +198,47 @@ func TestMarkPrintDonePayload(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestMarkPrintDoneStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status       int
+		wantErr      bool
+		retryable    bool
+		invalidToken bool
+		notClaimed   bool
+	}{
+		{status: http.StatusOK},
+		{status: http.StatusNoContent},
+		{status: http.StatusForbidden, wantErr: true, invalidToken: true},
+		{status: http.StatusConflict, wantErr: true, notClaimed: true},
+		{status: http.StatusInternalServerError, wantErr: true, retryable: true},
+		{status: http.StatusBadGateway, wantErr: true, retryable: true},
+		{status: http.StatusNotFound, wantErr: true, retryable: true},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+
+			cfg := Config{}
+			cfg.initDefaults()
+			cfg.Toph.BaseURL = srv.URL
+			cfg.Toph.Token = "keyboardcat"
+			cfg.Toph.ContestID = "6502f105025832238e865526"
+
+			err := markPrintDone(context.Background(), cfg, Print{ID: "6502f46b17592a5a9e870928"}, PDF{PageCount: 1})
+			if !tc.wantErr {
+				assert.NoError(t, err)
+				return
+			}
+			assert.Error(t, err)
+			assert.Equal(t, tc.retryable, errors.As(err, &retryableError{}), "retryable")
+			assert.Equal(t, tc.invalidToken, errors.Is(err, errInvalidToken), "invalid token")
+			assert.Equal(t, tc.notClaimed, errors.As(err, &printNotClaimedError{}), "not claimed")
+		})
+	}
+}
+
 func TestRunPrintJobTempFile(t *testing.T) {
 	cfg := Config{}
 	cfg.initDefaults()

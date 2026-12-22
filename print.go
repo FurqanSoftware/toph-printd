@@ -132,5 +132,14 @@ func markPrintDone(ctx context.Context, cfg Config, pr Print, pdf PDF) error {
 	}
 	defer resp.Body.Close()
 
-	return nil
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode == http.StatusForbidden:
+		return tophError{"Could not mark print as done", errInvalidToken}
+	case resp.StatusCode == http.StatusConflict:
+		return printNotClaimedError{}
+	default:
+		return retryableError{tophError{fmt.Sprintf("Unexpected response from Toph: %s", resp.Status), nil}}
+	}
 }

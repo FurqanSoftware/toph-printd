@@ -172,6 +172,56 @@ func TestDaemonLocked(t *testing.T) {
 	}, doneids)
 }
 
+func TestDaemonDoneNotClaimed(t *testing.T) {
+	doneids, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a71",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			doneStatus: http.StatusConflict,
+		},
+		{
+			print: &Print{
+				ID:        "65035545d32aebbef6dff9ff",
+				Header:    "Test Print 2",
+				Content:   "The quick brown fox...",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+		},
+		{
+			contestLocked: true,
+		},
+	}))
+
+	assert.ErrorIs(t, aborterr, noNextPrintError{contestLocked: true}, "a print another server took over doesn't stop the daemon")
+	assert.Equal(t, []string{
+		"6503554aad610a1d499e9a71",
+		"65035545d32aebbef6dff9ff",
+	}, doneids, "mark_done is not retried after a conflict")
+}
+
+func TestDaemonDoneForbidden(t *testing.T) {
+	_, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a72",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			doneStatus: http.StatusForbidden,
+		},
+	}))
+
+	assert.ErrorIs(t, aborterr, errInvalidToken)
+}
+
 func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []string, aborterr error) {
 	pog.InitDefault()
 
@@ -197,6 +247,13 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []
 		assert.NoError(t, err)
 	})
 
+	donestatus := map[string]int{}
+	for _, fr := range queue.frames {
+		if fr.print != nil && fr.doneStatus != 0 {
+			donestatus[fr.print.ID] = fr.doneStatus
+		}
+	}
+
 	doneids = []string{}
 	r.NewRoute().
 		Path("/api/printd/prints/{printID}/mark_done").
@@ -204,6 +261,9 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []
 			assertTokenInRequest(t, r, token)
 			vars := mux.Vars(r)
 			doneids = append(doneids, vars["printID"])
+			if status := donestatus[vars["printID"]]; status != 0 {
+				w.WriteHeader(status)
+			}
 		})
 
 	srv := httptest.NewServer(r)
@@ -259,6 +319,7 @@ type Queue struct {
 type Frame struct {
 	print         *Print
 	contestLocked bool
+	doneStatus    int // Status mark_done answers for print, 200 when zero.
 }
 
 func NewQueue(frames []Frame) *Queue {
