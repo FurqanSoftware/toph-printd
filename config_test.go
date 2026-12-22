@@ -92,7 +92,18 @@ func TestValidateConfig(t *testing.T) {
 		assert.Contains(t, err.Error(), "Toph base URL must use HTTPS")
 	})
 
-	t.Run("HTTP allowed for .local", func(t *testing.T) {
+	t.Run("HTTP allowed for .localhost", func(t *testing.T) {
+		cfg := Config{}
+		cfg.initDefaults()
+		cfg.Toph.BaseURL = "http://toph.localhost"
+		cfg.Toph.Token = "keyboardcat"
+		cfg.Toph.ContestID = "6502f105025832238e865526"
+
+		err := validateConfig(cfg)
+		assert.NoError(t, err)
+	})
+
+	t.Run("HTTP rejected for .local", func(t *testing.T) {
 		cfg := Config{}
 		cfg.initDefaults()
 		cfg.Toph.BaseURL = "http://toph.local"
@@ -100,7 +111,8 @@ func TestValidateConfig(t *testing.T) {
 		cfg.Toph.ContestID = "6502f105025832238e865526"
 
 		err := validateConfig(cfg)
-		assert.NoError(t, err)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "Toph base URL must use HTTPS")
 	})
 
 	t.Run("HTTPS base URL accepted", func(t *testing.T) {

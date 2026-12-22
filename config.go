@@ -138,7 +138,7 @@ func validateConfig(cfg Config) error {
 	} else if u, err := url.Parse(cfg.Toph.BaseURL); err != nil {
 		msg = append(msg, "invalid Toph base URL")
 	} else if u.Scheme != "https" {
-		if !strings.HasSuffix(u.Hostname(), ".local") {
+		if !strings.HasSuffix(u.Hostname(), ".localhost") {
 			msg = append(msg, "Toph base URL must use HTTPS")
 		}
 	}
