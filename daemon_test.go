@@ -200,12 +200,10 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue) (doneids []
 	doneids = []string{}
 	r.NewRoute().
 		Path("/api/printd/prints/{printID}/mark_done").
-		Queries("contest", "{contestID}").
 		HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assertTokenInRequest(t, r, token)
 			vars := mux.Vars(r)
 			doneids = append(doneids, vars["printID"])
-			assert.Equal(t, contestid, vars["contestID"])
 		})
 
 	srv := httptest.NewServer(r)

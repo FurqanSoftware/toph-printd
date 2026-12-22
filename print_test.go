@@ -170,7 +170,10 @@ func TestMarkPrintDonePayload(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "POST", r.Method)
 		assert.Equal(t, "Printd keyboardcat", r.Header.Get("Authorization"))
-		assert.Equal(t, "6502f105025832238e865526", r.URL.Query().Get("contest"))
+		assert.Equal(t, "/api/printd/prints/6502f46b17592a5a9e870928/mark_done", r.URL.Path)
+		assert.Empty(t, r.URL.RawQuery, "mark_done takes the contest from the print")
+		assert.Equal(t, printdID, r.Header.Get("Printd-ID"))
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 
 		var done Done
 		err := json.NewDecoder(r.Body).Decode(&done)

@@ -101,12 +101,10 @@ func TestIntegration(t *testing.T) {
 	// Mark done endpoint.
 	r.NewRoute().
 		Path("/api/printd/prints/{printID}/mark_done").
-		Queries("contest", "{contestID}").
 		HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, "POST", r.Method)
 			assert.Equal(t, "Printd "+token, r.Header.Get("Authorization"))
 			vars := mux.Vars(r)
-			assert.Equal(t, contestID, vars["contestID"])
 
 			var done Done
 			err := json.NewDecoder(r.Body).Decode(&done)
@@ -148,7 +146,7 @@ func TestIntegration(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		pulseLoop(ctx, cfg, "test-printd-id", exitch)
+		pulseLoop(ctx, cfg, exitch)
 	}()
 
 	wg.Add(1)
@@ -307,7 +305,6 @@ func TestIntegrationRoomFiltering(t *testing.T) {
 
 		r.NewRoute().
 			Path("/api/printd/prints/{printID}/mark_done").
-			Queries("contest", "{contestID}").
 			HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				vars := mux.Vars(r)
 				mu.Lock()

@@ -35,16 +35,15 @@ func getNextPrint(ctx context.Context, cfg Config) (pr Print, err error) {
 		q.Set("roomprefix", cfg.Scope.RoomPrefix)
 	}
 
-	u := fmt.Sprintf("%s/api/printd/contests/%s/next_print", cfg.Toph.BaseURL, cfg.Toph.ContestID)
+	path := "/api/printd/contests/" + cfg.Toph.ContestID + "/next_print"
 	if len(q) > 0 {
-		u += "?" + q.Encode()
+		path += "?" + q.Encode()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	req, err := newTophRequest(ctx, cfg, "GET", path, nil)
 	if err != nil {
 		return Print{}, err
 	}
-	req.Header.Add("Authorization", "Printd "+cfg.Toph.Token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return Print{}, retryableError{tophError{"Could not reach Toph", err}}
@@ -123,11 +122,7 @@ func markPrintDone(ctx context.Context, cfg Config, pr Print, pdf PDF) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("%s/api/printd/prints/%s/mark_done?contest=%s", cfg.Toph.BaseURL, pr.ID, cfg.Toph.ContestID), bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Add("Authorization", "Printd "+cfg.Toph.Token)
+	req, err := newTophRequest(ctx, cfg, "POST", "/api/printd/prints/"+pr.ID+"/mark_done", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

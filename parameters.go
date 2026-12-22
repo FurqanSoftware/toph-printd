@@ -17,11 +17,10 @@ type Parameters struct {
 func fetchParameters(ctx context.Context, cfg Config) (params Parameters, err error) {
 	b := bytes.Buffer{}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/api/printd/contests/%s/parameters", cfg.Toph.BaseURL, cfg.Toph.ContestID), nil)
+	req, err := newTophRequest(ctx, cfg, "GET", "/api/printd/contests/"+cfg.Toph.ContestID+"/parameters", nil)
 	if err != nil {
 		return Parameters{}, err
 	}
-	req.Header.Add("Authorization", "Printd "+cfg.Toph.Token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return Parameters{}, retryableError{tophError{"Could not reach Toph", err}}

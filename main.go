@@ -117,7 +117,7 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pulseLoop(ctx, cfg, printdID, exitch)
+			pulseLoop(ctx, cfg, exitch)
 		}()
 
 		wg.Add(1)
