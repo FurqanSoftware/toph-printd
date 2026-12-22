@@ -17,6 +17,9 @@ type PDF struct {
 	Name        string
 	PageCount   int
 	PageSkipped int
+
+	BuildTime    time.Duration // How long making the PDF took. Set by runPrintJob.
+	DispatchTime time.Duration // How long the print helper took to spool the PDF, not to print it. Set by runPrintJob.
 }
 
 func (b PDFBuilder) Build(name string, pr Print) (PDF, error) {

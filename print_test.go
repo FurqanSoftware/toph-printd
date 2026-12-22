@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -273,6 +274,38 @@ func TestMarkPrintDonePayload(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestMarkPrintDoneTimings(t *testing.T) {
+	for _, telemetry := range []bool{true, false} {
+		t.Run(map[bool]string{true: "telemetry on", false: "telemetry off"}[telemetry], func(t *testing.T) {
+			var body map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			}))
+			defer srv.Close()
+
+			cfg := Config{}
+			cfg.initDefaults()
+			cfg.Toph.BaseURL = srv.URL
+			cfg.Toph.Token = "keyboardcat"
+			cfg.Toph.ContestID = "6502f105025832238e865526"
+			cfg.Printd.Telemetry = telemetry
+
+			pdf := PDF{PageCount: 3, BuildTime: 120 * time.Millisecond, DispatchTime: 2500 * time.Millisecond}
+			err := markPrintDone(context.Background(), cfg, Print{ID: "6502f46b17592a5a9e870928"}, pdf)
+			assert.NoError(t, err)
+
+			assert.EqualValues(t, 3, body["pageCount"])
+			if telemetry {
+				assert.EqualValues(t, 120, body["buildMs"])
+				assert.EqualValues(t, 2500, body["dispatchMs"])
+			} else {
+				assert.NotContains(t, body, "buildMs")
+				assert.NotContains(t, body, "dispatchMs")
+			}
+		})
+	}
+}
+
 func TestMarkPrintDoneStatus(t *testing.T) {
 	for _, tc := range []struct {
 		status       int
@@ -330,6 +363,8 @@ func TestRunPrintJobTempFile(t *testing.T) {
 	pdf, err := runPrintJob(context.Background(), cfg, pr)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, pdf.PageCount)
+	assert.Positive(t, pdf.BuildTime, "the build is timed")
+	assert.Zero(t, pdf.DispatchTime, "nothing is dispatched with DontPrint")
 
 	// PDF should not exist in CWD when KeepPDF is false.
 	assert.NoFileExists(t, "6502f46b17592a5a9e870928.pdf")

@@ -92,18 +92,22 @@ func runPrintJob(ctx context.Context, cfg Config, pr Print) (PDF, error) {
 		defer os.Remove(name)
 	}
 
+	start := time.Now()
 	pdf, err := PDFBuilder{
 		cfg: cfg,
 	}.Build(name, pr)
 	if err != nil {
 		return PDF{}, pdfBuildError{err}
 	}
+	pdf.BuildTime = time.Since(start)
 
 	if !cfg.Debug.DontPrint && pdf.PageCount > 0 {
+		start = time.Now()
 		err = printPDF(cfg, name)
 		if err != nil {
 			return PDF{}, err
 		}
+		pdf.DispatchTime = time.Since(start)
 	}
 
 	return pdf, nil
@@ -112,13 +116,20 @@ func runPrintJob(ctx context.Context, cfg Config, pr Print) (PDF, error) {
 type Done struct {
 	PageCount   int `json:"pageCount"`
 	PageSkipped int `json:"pageSkipped"`
+	BuildMs     int `json:"buildMs,omitempty"`    // Sent with telemetry on.
+	DispatchMs  int `json:"dispatchMs,omitempty"` // Sent with telemetry on.
 }
 
 func markPrintDone(ctx context.Context, cfg Config, pr Print, pdf PDF) error {
-	body, err := json.Marshal(Done{
+	done := Done{
 		PageCount:   pdf.PageCount,
 		PageSkipped: pdf.PageSkipped,
-	})
+	}
+	if cfg.Printd.Telemetry {
+		done.BuildMs = int(pdf.BuildTime.Milliseconds())
+		done.DispatchMs = int(pdf.DispatchTime.Milliseconds())
+	}
+	body, err := json.Marshal(done)
 	if err != nil {
 		return err
 	}
