@@ -1,64 +1,22 @@
 stages:
-  - lint
-  - build
   - test
-  - release
 
 lint:
-  image: registry.furqansoftware.net/cardboard/golang:1.26.1-bullseye-0
-  stage: lint
-  script:
-    - task lint:tools:install
-    - task lint
-  rules:
-    - changes:
-        - "**/*.go"
-        - .gitlab-ci.yml
-        - Taskfile.yml
-    - if: "$CI_COMMIT_TAG"
-  cache:
-    key: go
-    paths:
-      - ".go-build"
-  interruptible: true
-
-build:
-  image: registry.furqansoftware.net/cardboard/golang:1.26.1-bullseye-0
-  stage: build
-  script:
-    - go build -o printd .
-  rules:
-    - changes:
-        - "**/*.go"
-        - .gitlab-ci.yml
-        - Taskfile.yml
-    - if: "$CI_COMMIT_TAG"
-  artifacts:
-    expire_in: 3 hours
-    paths:
-      - printd
-  cache:
-    key: go
-    paths:
-      - ".go-build"
-  interruptible: true
-
-test:
-  image: registry.furqansoftware.net/cardboard/golang:1.26.1-bullseye-0
+  image: registry.furqansoftware.net/cardboard/golang:1.27
   stage: test
   script:
-    - task test
-  rules:
-    - changes:
-        - "**/*.go"
-        - .gitlab-ci.yml
-        - Taskfile.yml
-    - if: "$CI_COMMIT_TAG"
-  needs:
-    - build
-  cache:
-    key: go
-    paths:
-      - ".go-build"
-    policy: pull
-  interruptible: true
+    - staticcheck ./...
+
+test:
+  image: registry.furqansoftware.net/cardboard/golang:1.27
+  stage: test
+  script:
+    - go test -race -cover -coverprofile=profile.cov -v ./... | go-junit-report -out report.xml -iocopy -set-exit-code
+    - $GOPATH/bin/gocover-cobertura < profile.cov > coverage.xml
+  coverage: "/coverage: [0-9]+.[0-9]+% of statements/"
+  artifacts:
+    reports:
+      junit: report.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
