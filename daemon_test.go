@@ -268,6 +268,206 @@ func TestDaemonPrintFailed(t *testing.T) {
 	assert.Equal(t, []string{"65035545d32aebbef6dffa02"}, res.doneids, "only the print that printed is marked done")
 }
 
+func TestDaemonNextForbidden(t *testing.T) {
+	doneids, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a77",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+		},
+		{
+			nextStatus: http.StatusForbidden,
+		},
+	}))
+
+	assert.ErrorIs(t, aborterr, errInvalidToken, "a rejected token stops the daemon")
+	assert.Equal(t, []string{"6503554aad610a1d499e9a77"}, doneids)
+}
+
+func TestDaemonNextServerError(t *testing.T) {
+	doneids, aborterr := testDaemon(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			nextStatus: http.StatusInternalServerError,
+		},
+		{
+			nextStatus: http.StatusServiceUnavailable,
+		},
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a78",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+		},
+		{
+			contestLocked: true,
+		},
+	}), quickMarkDone(time.Minute))
+
+	assert.ErrorIs(t, aborterr, noNextPrintError{contestLocked: true}, "server errors from next_print don't stop the daemon")
+	assert.Equal(t, []string{"6503554aad610a1d499e9a78"}, doneids)
+}
+
+func TestDaemonFailNotClaimed(t *testing.T) {
+	res := testDaemonRun(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a79",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			printErr:       printDispatchError{errNoDefaultPrinter},
+			failHTTPStatus: http.StatusConflict,
+		},
+		{
+			print: &Print{
+				ID:        "65035545d32aebbef6dffa03",
+				Header:    "Test Print 2",
+				Content:   "The quick brown fox...",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+		},
+		{
+			contestLocked: true,
+		},
+	}), quickMarkDone(time.Minute))
+
+	assert.ErrorIs(t, res.aborterr, noNextPrintError{contestLocked: true}, "a print another server took over doesn't stop the daemon")
+	assert.Equal(t, []string{"6503554aad610a1d499e9a79"}, res.failedids, "mark_failed is not retried after a conflict")
+	assert.Equal(t, []string{"65035545d32aebbef6dffa03"}, res.doneids)
+}
+
+func TestDaemonFailForbidden(t *testing.T) {
+	res := testDaemonRun(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a7a",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			printErr:       printDispatchError{errNoDefaultPrinter},
+			failHTTPStatus: http.StatusForbidden,
+		},
+	}))
+
+	assert.ErrorIs(t, res.aborterr, errInvalidToken, "a rejected token stops the daemon")
+	assert.Equal(t, []string{"6503554aad610a1d499e9a7a"}, res.failedids, "mark_failed is not retried after a rejected token")
+}
+
+func TestDaemonFailRetried(t *testing.T) {
+	res := testDaemonRun(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a7b",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			printErr:     printDispatchError{errNoDefaultPrinter},
+			failFailures: 2,
+		},
+		{
+			contestLocked: true,
+		},
+	}), quickMarkDone(time.Minute))
+
+	assert.ErrorIs(t, res.aborterr, noNextPrintError{contestLocked: true})
+	assert.Equal(t, []string{
+		"6503554aad610a1d499e9a7b",
+		"6503554aad610a1d499e9a7b",
+		"6503554aad610a1d499e9a7b",
+	}, res.failedids, "mark_failed is retried until it succeeds")
+	assert.Equal(t, map[string]string{"6503554aad610a1d499e9a7b": "no_default_printer"}, res.failed)
+}
+
+func TestDaemonFailExpired(t *testing.T) {
+	start := time.Now()
+	res := testDaemonRun(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a7c",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			printErr:     printDispatchError{errNoDefaultPrinter},
+			failFailures: -1,
+		},
+		{
+			print: &Print{
+				ID:        "65035545d32aebbef6dffa04",
+				Header:    "Test Print 2",
+				Content:   "The quick brown fox...",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+		},
+		{
+			contestLocked: true,
+		},
+	}), quickMarkDone(200*time.Millisecond))
+
+	assert.ErrorIs(t, res.aborterr, noNextPrintError{contestLocked: true}, "giving up on one report doesn't stop the daemon")
+	assert.Greater(t, len(res.failedids), 1, "mark_failed is retried until the budget runs out")
+	assert.Equal(t, []string{"65035545d32aebbef6dffa04"}, res.doneids, "the next print is printed after giving up")
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestDaemonFailExitInterruptsRetry(t *testing.T) {
+	start := time.Now()
+	res := testDaemonRun(t, "keyboardcat", "65035553170f1faf07aac1ad", NewQueue([]Frame{
+		{
+			print: &Print{
+				ID:        "6503554aad610a1d499e9a7d",
+				Header:    "Test Print 1",
+				Content:   "Lorem ipsum dolor.",
+				Status:    "Queued",
+				PageLimit: -1,
+			},
+			printErr:     printDispatchError{errNoDefaultPrinter},
+			failFailures: -1,
+		},
+	}))
+
+	assert.NoError(t, res.aborterr)
+	assert.Less(t, time.Since(start), 5*time.Second, "exiting doesn't wait out the 4-minute mark_failed budget")
+}
+
+func TestErrorDelay(t *testing.T) {
+	for _, tc := range []struct {
+		delayError   time.Duration
+		consecErrors int
+		want         time.Duration
+	}{
+		{time.Second, 0, time.Second},
+		{time.Second, 1, time.Second},
+		{time.Second, 2, 2 * time.Second},
+		{time.Second, 3, 4 * time.Second},
+		{time.Second, 6, 32 * time.Second},
+		{time.Second, 7, maxErrorDelay},
+		{time.Second, 100, maxErrorDelay},
+		{90 * time.Second, 1, 90 * time.Second},
+		{90 * time.Second, 5, 90 * time.Second},
+	} {
+		d := Daemon{consecErrors: tc.consecErrors}
+		d.cfg.Printd.DelayError = tc.delayError
+		assert.Equal(t, tc.want, d.errorDelay(), "DelayError %s after %d errors", tc.delayError, tc.consecErrors)
+	}
+}
+
 // quickMarkDone shortens the daemon's mark_done retries and error delay for tests.
 func quickMarkDone(budget time.Duration) func(*Daemon) {
 	return func(d *Daemon) {
@@ -372,9 +572,10 @@ func testDaemon(t *testing.T, token, contestid string, queue *Queue, opts ...fun
 
 // daemonRun is what a test daemon reported to Toph and why it stopped.
 type daemonRun struct {
-	doneids  []string          // Prints marked done, once per mark_done request.
-	failed   map[string]string // Error codes reported with mark_failed, by print ID.
-	aborterr error
+	doneids   []string          // Prints marked done, once per mark_done request.
+	failed    map[string]string // Error codes reported with mark_failed, by print ID.
+	failedids []string          // Prints reported failed, once per mark_failed request.
+	aborterr  error
 }
 
 // testDaemonRun runs a daemon against a fake Toph serving queue, and returns what it reported.
@@ -392,6 +593,10 @@ func testDaemonRun(t *testing.T, token, contestid string, queue *Queue, opts ...
 	r.HandleFunc("/api/printd/contests/{contestID}/next_print", func(w http.ResponseWriter, r *http.Request) {
 		assertTokenInRequest(t, r, token)
 		fr := queue.Next()
+		if fr != nil && fr.nextStatus != 0 {
+			http.Error(w, http.StatusText(fr.nextStatus), fr.nextStatus)
+			return
+		}
 		if fr == nil || fr.print == nil {
 			if fr != nil && fr.contestLocked {
 				w.Header().Set("Toph-Contest-Locked", "1")
@@ -407,16 +612,21 @@ func testDaemonRun(t *testing.T, token, contestid string, queue *Queue, opts ...
 	donefailures := map[string]int{}
 	printerrs := map[string]error{}
 	failstatus := map[string]string{}
+	failhttpstatus := map[string]int{}
+	failfailures := map[string]int{}
 	for _, fr := range queue.frames {
 		if fr.print != nil {
 			donestatus[fr.print.ID] = fr.doneStatus
 			donefailures[fr.print.ID] = fr.doneFailures
 			printerrs[fr.print.ID] = fr.printErr
 			failstatus[fr.print.ID] = fr.failStatus
+			failhttpstatus[fr.print.ID] = fr.failHTTPStatus
+			failfailures[fr.print.ID] = fr.failFailures
 		}
 	}
 
 	res.failed = map[string]string{}
+	res.failedids = []string{}
 	r.NewRoute().
 		Path("/api/printd/prints/{printID}/mark_failed").
 		HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -427,6 +637,18 @@ func testDaemonRun(t *testing.T, token, contestid string, queue *Queue, opts ...
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			res.failed[id] = body.Code
+			res.failedids = append(res.failedids, id)
+			if n := failfailures[id]; n != 0 {
+				if n > 0 {
+					failfailures[id]--
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if status := failhttpstatus[id]; status != 0 {
+				w.WriteHeader(status)
+				return
+			}
 			status := failstatus[id]
 			if status == "" {
 				status = "Queued"
@@ -464,10 +686,12 @@ func testDaemonRun(t *testing.T, token, contestid string, queue *Queue, opts ...
 	cfg.Debug.DontPrint = true
 	exitch := make(chan struct{})
 	abortch := make(chan error, 1)
+	stopped := make(chan struct{})
 	wg := sync.WaitGroup{}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer close(stopped)
 		d := Daemon{
 			cfg:           cfg,
 			exitCh:        exitch,
@@ -487,7 +711,11 @@ func testDaemonRun(t *testing.T, token, contestid string, queue *Queue, opts ...
 		d.Loop(ctx)
 	}()
 
-	<-queue.emptyCh
+	// A daemon that stops early leaves frames in the queue, which fails the test below instead of hanging it.
+	select {
+	case <-queue.emptyCh:
+	case <-stopped:
+	}
 
 	close(exitch)
 
@@ -513,12 +741,15 @@ type Queue struct {
 }
 
 type Frame struct {
-	print         *Print
-	contestLocked bool
-	doneStatus    int    // Status mark_done answers for print, 200 when zero.
-	doneFailures  int    // Times mark_done answers 500 before doneStatus, -1 for always.
-	printErr      error  // Error the print job fails with, if any.
-	failStatus    string // Status mark_failed answers with, "Queued" when empty.
+	print          *Print
+	contestLocked  bool
+	nextStatus     int    // Status next_print answers instead of serving the frame, when not zero.
+	doneStatus     int    // Status mark_done answers for print, 200 when zero.
+	doneFailures   int    // Times mark_done answers 500 before doneStatus, -1 for always.
+	printErr       error  // Error the print job fails with, if any.
+	failStatus     string // Status mark_failed answers with, "Queued" when empty.
+	failHTTPStatus int    // HTTP status mark_failed answers for print, 200 when zero.
+	failFailures   int    // Times mark_failed answers 500 before failHTTPStatus, -1 for always.
 }
 
 func NewQueue(frames []Frame) *Queue {
